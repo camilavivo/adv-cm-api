@@ -16,3 +16,15 @@ jobs:
           python-version: '3.11'
       - run: pip install -r requirements.txt 'httpx==0.27.2'
       - run: python -m unittest discover -s tests -v
+        env:
+          CM_TEST_ARTIFACT_DIR: evidence
+      - run: |
+          cp "templates/Anexo 01 POP-NO-GQ-165_Rev13.docx" evidence/
+          cp cm_filler.py app.py requirements.txt evidence/
+          sha256sum evidence/* > evidence/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cm-v1-evidencias-sinteticas
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: error
