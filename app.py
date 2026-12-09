@@ -12,6 +12,7 @@ from typing import Literal, Optional
 
 from fastapi import FastAPI, HTTPException, Header, Response, Request
 from fastapi.responses import FileResponse, JSONResponse
+from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, model_validator
 from cm_filler import preencher_docx_from_payload, TODOS_SETORES_MODELO
 
@@ -24,6 +25,11 @@ DOWNLOAD_TOKENS = {}
 TOKEN_LOCK = threading.Lock()
 DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 app = FastAPI(title="ADV CM Filler API", version="1.4.0")
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request, exc):
+    # Avoid echoing raw payload values in validation errors.
+    return JSONResponse(status_code=422, content={"detail": "Campos obrigatorios ou valores invalidos."})
 
 class CMPayload(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -94,7 +100,7 @@ def _valid_date(value, fmt):
 def _check_api_key(x_api_key):
     if not API_KEY:
         raise HTTPException(503, "CM_API_KEY nao configurada.")
-    if not secrets.compare_digest(x_api_key or "", API_KEY):
+    if not secrets.compare_digest((x_api_key or "").encode("utf-8"), API_KEY.encode("utf-8")):
         raise HTTPException(401, "API key invalida.")
 
 def gerar(payload):
@@ -167,7 +173,7 @@ async def mcp(request: Request, x_api_key: Optional[str] = Header(default=None))
         body = await request.json()
     except Exception:
         return JSONResponse({"jsonrpc":"2.0","id":None,"error":{"code":-32700,"message":"Parse error"}})
-    if not isinstance(body, dict) or body.get("jsonrpc") != "2.0":
+    if not isinstance(body, dict) or body.get("jsonrpc") != "2.0" or not isinstance(body.get("method"), str) or ("params" in body and not isinstance(body["params"], dict)):
         return JSONResponse({"jsonrpc":"2.0","id":None,"error":{"code":-32600,"message":"Invalid request"}})
     method, ident = body.get("method"), body.get("id")
     if "id" not in body:
