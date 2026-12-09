@@ -10,6 +10,8 @@ import re
 import unicodedata
 from docx import Document
 from docx.table import _Cell
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 from docx.shared import Pt, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 
@@ -227,6 +229,61 @@ def _preencher_secao5(doc, departamentos_pertinentes):
                 else:
                     _write_cell_value(cells[1], "Não aplicável")
 
+def _ajustar_paginacao(doc):
+    """Ajustar somente a paginacao da copia gerada, sem modificar o modelo."""
+    body = doc.element.body
+    # Remover apenas paragrafos vazios que contenham quebra manual de pagina.
+    for p in list(body.xpath('./w:p')):
+        if (p.xpath('.//w:br[@w:type="page"]')
+                and not p.xpath('.//w:t[normalize-space()] | .//w:drawing | .//w:object | .//w:fldChar | .//w:instrText | .//w:sectPr')):
+            body.remove(p)
+    # Titulos oficiais acompanham o primeiro registro da secao.
+    for p in doc.paragraphs:
+        if p.text.strip().startswith('SEÇÃO '):
+            p.paragraph_format.keep_with_next = True
+    # Linhas curtas e assinaturas ficam inteiras; textos longos podem continuar.
+    for table in doc.tables:
+        for row in table.rows:
+            cells = [_Cell(tc, table) for tc in row._tr.tc_lst]
+            long_text = len(cells) == 2 and (len(cells[1].text) > 480 or cells[1].text.count('\n') >= 6)
+            trPr = row._tr.get_or_add_trPr()
+            for node in trPr.findall(qn('w:cantSplit')):
+                trPr.remove(node)
+            if not long_text:
+                trPr.append(OxmlElement('w:cantSplit'))
+    # Repetir o cabecalho da ciencia quando a tabela continuar em outra pagina.
+    # Manter as ultimas linhas juntas, sem separar uma assinatura isolada.
+    for table in doc.tables:
+        label = _norm(table.cell(0, 0).text)
+        if label == _norm('DEPARTAMENTO'):
+            header = table.rows[0]._tr.get_or_add_trPr()
+            if header.find(qn('w:tblHeader')) is None:
+                header.append(OxmlElement('w:tblHeader'))
+            grouped = table.rows[-3:-1]
+        elif label == _norm('TODAS AS AÇÕES DE IMPLEMENTAÇÃO FORAM CONCLUÍDAS E DOCUMENTADAS?'):
+            grouped = table.rows[:-1]
+        else:
+            continue
+        for row in grouped:
+            first = _Cell(row._tr.tc_lst[0], table)
+            for p in first.paragraphs:
+                p.paragraph_format.keep_with_next = True
+    # Paragrafos finais sem conteudo nao devem criar uma pagina isolada.
+    for p in reversed(list(body)):
+        if p.tag == qn('w:sectPr'):
+            continue
+        if p.tag != qn('w:p') or p.xpath('.//w:t[normalize-space()] | .//w:drawing | .//w:object | .//w:fldChar | .//w:instrText | .//w:sectPr | .//w:bookmarkStart | .//w:bookmarkEnd'):
+            break
+        body.remove(p)
+    # Os campos PAGE e NUMPAGES originais permanecem dinamicos.
+    settings = doc.settings.element
+    update = settings.find(qn('w:updateFields'))
+    if update is None:
+        update = OxmlElement('w:updateFields')
+        settings.append(update)
+    update.set(qn('w:val'), 'true')
+
+
 def preencher_docx_from_payload(template_path: str, payload: dict) -> bytes:
     """Função principal: preenche o template DOCX e retorna o binário do arquivo."""
     doc = Document(template_path)
@@ -284,6 +341,8 @@ def preencher_docx_from_payload(template_path: str, payload: dict) -> bytes:
         "\nResultados esperados (planejamento): " + payload["voe_resultados_esperados"]
     )
     # RESULTADOS DA VoE, vistos, datas de aprovação e seção 7 permanecem originais.
+
+    _ajustar_paginacao(doc)
 
     # ====== Retorno ======
     buf = BytesIO()
