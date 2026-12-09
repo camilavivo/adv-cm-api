@@ -1,4 +1,5 @@
 import io
+import base64
 import os
 import tempfile
 import unittest
@@ -86,7 +87,7 @@ class Regression(unittest.TestCase):
         self.assertIn(payload["numero_cm"],hdr)
     def test_documents_and_download(self):
         cases=[PAYLOAD,{**PAYLOAD,"classificacao":"MAIOR","anexos_aplicaveis":["Análise de Risco"],"caracter_mudanca":"Temporária","retorno_mudanca_temp":"Apos testes; retornar a revisao original."},{**PAYLOAD,"classificacao":"CRÍTICA","anexos_aplicaveis":["Análise de Risco","MIR","PATE"],"mudanca_refere_se":["Produto"],"impactos":["Validação","BPF"]}]
-        for p in cases:
+        for i, p in enumerate(cases, 1):
             r=C.post("/fill_url",json=p,headers=HEADERS)
             self.assertEqual(r.status_code,200,r.text)
             link=r.json()
@@ -94,12 +95,23 @@ class Regression(unittest.TestCase):
             f=C.get(link["fileUrl"])
             self.assertEqual(f.status_code,200)
             self.assert_document(f.content,p)
+            evidence = os.getenv("CM_TEST_ARTIFACT_DIR")
+            if evidence:
+                Path(evidence).mkdir(parents=True, exist_ok=True)
+                (Path(evidence) / f"CM_TESTE_{i:02d}.docx").write_bytes(f.content)
             token=link["fileUrl"].rsplit("/",1)[-1]
             path,_=app.DOWNLOAD_TOKENS[token]
             app.DOWNLOAD_TOKENS[token]=(path,0)
             self.assertEqual(C.get(link["fileUrl"]).status_code,404)
             self.assertFalse(path.exists())
         self.assertEqual(C.get("/downloads/not-a-token").status_code,404)
+    def test_binary_and_base64(self):
+        r=C.post("/fill",json=PAYLOAD,headers=HEADERS)
+        self.assertEqual(r.status_code,200)
+        self.assert_document(r.content,PAYLOAD)
+        r=C.post("/fill_b64",json=PAYLOAD,headers=HEADERS)
+        self.assertEqual(r.status_code,200)
+        self.assert_document(base64.b64decode(r.json()["filedata"]),PAYLOAD)
     def test_mcp(self):
         def rpc(method,params={}):
             return C.post("/mcp",json={"jsonrpc":"2.0","id":1,"method":method,"params":params},headers=HEADERS).json()
