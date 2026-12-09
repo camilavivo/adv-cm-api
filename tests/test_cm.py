@@ -112,6 +112,25 @@ class Regression(unittest.TestCase):
         r=C.post("/fill_b64",json=PAYLOAD,headers=HEADERS)
         self.assertEqual(r.status_code,200)
         self.assert_document(base64.b64decode(r.json()["filedata"]),PAYLOAD)
+    def test_paginacao(self):
+        from docx.oxml.ns import qn
+        p={**PAYLOAD,"plano_implementacao":PAYLOAD["plano_implementacao"]*30}
+        r=C.post("/fill",json=p,headers=HEADERS)
+        self.assertEqual(r.status_code,200)
+        self.assert_document(r.content,p)
+        doc=Document(io.BytesIO(r.content))
+        self.assertFalse(doc.element.body.xpath('./w:p//w:br[@w:type="page"]'))
+        self.assertEqual(doc.settings.element.find(qn("w:updateFields")).get(qn("w:val")),"true")
+        headings=[p for p in doc.paragraphs if p.text.strip().startswith("SEÇÃO ")]
+        self.assertEqual(len(headings),7)
+        self.assertTrue(all(p.paragraph_format.keep_with_next for p in headings))
+        table=next(t for t in doc.tables if t.cell(0,0).text.strip()=="DEPARTAMENTO")
+        self.assertIsNotNone(table.rows[0]._tr.trPr.find(qn("w:tblHeader")))
+        plan=next(t for t in doc.tables if t.cell(0,0).text.strip()=="PLANO DE IMPLEMENTAÇÃO")
+        self.assertIsNone(plan.rows[0]._tr.trPr.find(qn("w:cantSplit")))
+        self.assertIn("30. ",_right_cell(doc,LABELS["PLANO"]).text)
+        self.assertTrue(all(row._tr.trPr.find(qn("w:cantSplit")) is not None for row in table.rows))
+
     def test_mcp(self):
         def rpc(method,params={}):
             return C.post("/mcp",json={"jsonrpc":"2.0","id":1,"method":method,"params":params},headers=HEADERS).json()
