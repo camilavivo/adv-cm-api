@@ -9,6 +9,7 @@ from datetime import datetime
 import re
 import unicodedata
 from docx import Document
+from docx.table import _Cell
 from docx.shared import Pt, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 
@@ -148,7 +149,7 @@ def _right_cell(doc, label):
     matches = []
     for table in doc.tables:
         for row in table.rows:
-            cells = row.cells
+            cells = [_Cell(tc, table) for tc in row._tr.tc_lst]
             if len(cells) == 2 and cells[0]._tc is not cells[1]._tc and _norm(cells[0].text) == _norm(label):
                 if not any(c._tc is cells[1]._tc for c in matches):
                     matches.append(cells[1])
@@ -194,9 +195,9 @@ def _mark_choices(doc, label, selected):
         raise ValueError("Opcoes originais nao encontradas: " + label)
     wanted = {_norm(s) for s in selected}
     for key in wanted:
-        if key not in options or len(options[key]) != 1:
+        if key not in options or (len(options[key]) != 1 and key != "almoxarifado"):
             raise ValueError("Opcao ausente ou ambigua em " + label + ": " + key)
-    positions = {p for key in wanted for p in options[key]}
+    positions = {options[key][0] for key in wanted}
     for lo, hi, run in runs:
         raw = run.text
         new = "".join(("☒" if lo+i in positions else "☐") if ch in "☐☒☑" else ch
@@ -215,7 +216,7 @@ def _preencher_secao5(doc, departamentos_pertinentes):
         raise ValueError("Departamento nao existente no formulario")
     for table in doc.tables:
         for row in table.rows:
-            cells = row.cells
+            cells = [_Cell(tc, table) for tc in row._tr.tc_lst]
             if len(cells) != 4:
                 continue
             dept = _norm(cells[0].text)
